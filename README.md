@@ -8,7 +8,7 @@
 
 - [Download the game (version 2.0)](https://github.com/TheRealAfsan/Path-of-Neo-Remastered-Recomp/releases/tag/v2.0)
 - [Get it in RecompLauncher](https://recomplauncher.com/game/path-of-neo-remastered-recomp)
-- [HD textures and movies (optional)](https://github.com/TheRealAfsan/Path-of-Neo-Remastered-HD-Pack/releases)
+- [HD textures and movies 2.0 (optional)](https://github.com/TheRealAfsan/Path-of-Neo-Remastered-HD-Pack/releases/latest). Already have the HD textures? You only need the 133 MB update file.
 
 The original Xbox game, rebuilt to run natively on PC. It's not an emulator.
 
