@@ -2,6 +2,7 @@
 // were first written for another title). Each is replaced by a real Path of Neo implementation when that feature is built.
 #define NOMINMAX
 #include <windows.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -54,5 +55,19 @@ float etm_present_aspect() {
         if (const float w = WindowAspect(); std::fabs(w / kShape[m] - 1.0f) < 0.04f) return w;
     return kShape[m];
 }
-bool etm_present_film(float*, float&) { return false; }
+// UWP PORT: full screen films are shown in a frame of this shape, in hundredths (143 = 10:7), black at the sides; 0 = the whole
+// width as before. Settings key film_aspect.
+uint32_t pon_film_aspect = 0;
+// UWP PORT: the menus, words and buttons are drawn for a 4:3 picture and the game's 16:9 mode only stretches them a third wider.
+// On: d3d8.cpp PonSqueeze2D draws them in their own shape, in the middle. Settings key menu_shape_fix.
+#ifdef PON_UWP
+bool pon_menu_shape_fix = true;
+#else
+bool pon_menu_shape_fix = false;
+#endif
+bool etm_present_film(float*, float& aspect) {
+    if (!pon_film_aspect || !app::FilmIsOn()) return false;
+    aspect = std::clamp(float(pon_film_aspect) / 100.0f, 1.0f, 2.4f);
+    return true;
+}
 bool etm_present_fill() { return false; }

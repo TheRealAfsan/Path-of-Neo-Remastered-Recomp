@@ -34,6 +34,9 @@ struct Item {
     std::function<std::string()> show;
     std::function<void(int dir)> step;  // -1 or +1
     std::function<void()> reset;        // back to what a new install has
+    bool button = false;                // UWP PORT: A does something, left and right do nothing
+    std::function<float()> bar;         // UWP PORT: 0..1 a progress bar behind the row, below 0 none
+    std::function<std::string()> note;  // UWP PORT: a help line that changes
 };
 void Add(Item item);
 Item Toggle(const char* label, const char* help, bool* value, bool def);
