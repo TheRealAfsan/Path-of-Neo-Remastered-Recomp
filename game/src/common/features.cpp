@@ -4,6 +4,7 @@
 // untouched pad and its logic is held (src/game/hooks.cpp asks MenuOpen). Quit and Default ask first, with No
 // selected, and are reached only by moving down to them.
 #include "common/features.h"
+#include "common/hd_pack.h"  // UWP PORT
 
 #define NOMINMAX
 #include <windows.h>
@@ -18,7 +19,10 @@
 
 #include "core/input.h"
 #include "core/log.h"
+#include "gpu/backend.h"  // UWP PORT: g_hd_movies
 #include "app/coop_settings.h"  // LOCAL (PON) agent/netroom: gameplay rows locked in an online session
+
+bool PonDevUnlockWanted();  // UWP PORT: levelselect_ui.cpp: what this run started with
 
 namespace features {
 
@@ -77,6 +81,7 @@ void Close() {
     if (!g_open) return;
     g_open = false;
     g_ask = 0;
+    hd_pack::MenuClosed();
     app::Save();
     LOGR("menu: closed, settings saved");
 }
@@ -123,7 +128,7 @@ void Press(uint32_t n) {
     }
     if (n & kUp) g_row = (g_row + Rows() - 1) % Rows();
     if (n & kDown) g_row = (g_row + 1) % Rows();
-    if ((n & (kLeft | kRight)) && g_row < int(Items().size())) Items()[g_row].step(n & kLeft ? -1 : +1);
+    if ((n & (kLeft | kRight)) && g_row < int(Items().size()) && !Items()[g_row].button) Items()[g_row].step(n & kLeft ? -1 : +1);
     if (n & kA) Accept();
     else if (n & kB) Close();
 }
@@ -179,16 +184,50 @@ void AddOwnItems() {
     static uint32_t* fps = &app::Get().fps_cap;
     Add(Choice("Frame rate cap", "The game's own frames per second. 60 is its full pace.", fps, {{30, "30"}, {60, "60"}},
                app::Settings{}.fps_cap));
-    if (const app::Option* o = Find("keyboard_mouse")) Add(Toggle("Keyboard and mouse", "Play with keyboard and mouse.", o->flag, true));
-    if (const app::Option* o = Find("mouse_look")) Add(Toggle("Mouse look", "The mouse moves the camera. F9 switches it too.", o->flag, true));
-    if (const app::Option* o = Find("mouse_sensitivity")) {
+    // UWP PORT: the author's HD packs, on or off, and their download (hd_pack.cpp)
+    Add(Toggle("HD textures", "Sharper walls, clothes and faces, when the pack is installed.", &app::Get().custom_textures, true));
+    Add(Toggle("HD movies", "The cleaned-up movies, when they are installed. Counts from the next movie.", &gpu::g_hd_movies, true));
+    for (int k = 0; k < hd_pack::kPacks; k++) {
+        Item i{k == hd_pack::kTextures ? "Download HD textures" : "Download HD movies", "", [k] { return hd_pack::Status(k); },
+               [k](int) { hd_pack::Press(k); }, nullptr};
+        i.button = true;
+        i.bar = [k] { return hd_pack::Progress(k); };
+        i.note = [k] { return hd_pack::Help(k); };
+        Add(std::move(i));
+    }
+    const bool pc = !app::ConsoleLook();  // UWP PORT: no keyboard and mouse rows on the Xbox
+    if (const app::Option* o = pc ? Find("keyboard_mouse") : nullptr) Add(Toggle("Keyboard and mouse", "Play with keyboard and mouse.", o->flag, true));
+    if (const app::Option* o = pc ? Find("mouse_look") : nullptr) Add(Toggle("Mouse look", "The mouse moves the camera. F9 switches it too.", o->flag, true));
+    if (const app::Option* o = pc ? Find("mouse_sensitivity") : nullptr) {
         std::vector<std::pair<uint32_t, std::string>> c;
         for (uint32_t v : {10, 25, 50, 75, 100, 125, 150, 200, 300, 400}) c.emplace_back(v, std::to_string(v) + " %");
         Add(Choice("Mouse sensitivity", "How far the camera turns for a mouse movement.", o->value, std::move(c), 100));
     }
-    if (const app::Option* o = Find("mouse_invert_y")) Add(Toggle("Invert mouse Y", "Up and down swapped.", o->flag, false));
+    if (const app::Option* o = pc ? Find("mouse_invert_y") : nullptr) Add(Toggle("Invert mouse Y", "Up and down swapped.", o->flag, false));
+    if (app::ConsoleLook()) {
+        Item i{"HD files are on", "", [] { return hd_pack::MoveStatus(); }, [](int) { hd_pack::MovePress(); }, nullptr};
+        i.button = true;
+        i.bar = [] { return hd_pack::MoveProgress(); };
+        i.note = [] { return hd_pack::MoveHelp(); };
+        Add(std::move(i));
+    }
     Add(Gameplay(Toggle("Keep checkpoint", "Continuing a saved game goes back to your last checkpoint.", &Cfg().keep_checkpoint, true)));  // LOCAL (PON) agent/netroom: Gameplay
     Add(Gameplay(Toggle("Skip intro", "Goes past the start-up logos. Takes effect at the next start.", &Cfg().skip_intro, true)));  // LOCAL (PON) agent/netroom: Gameplay
+    Add(Choice("Lighting", "PS2 mood: brighter shadows, a soft glow and a green mist. In between and Soft: brighter, with less colour.",  // UWP PORT
+               &gpu::g_lighting, {{0, "Original"}, {1, "PS2 mood"}, {2, "In between"}, {3, "Soft"}}, app::ConsoleLook() ? 1 : 0));
+    if (const app::Option* o = Find("menu_shape_fix"))  // UWP PORT
+        Add(Toggle("Menu shape fix", "Menus, words and buttons in their right shape, health bars out to the sides. Off: stretched wide, as the game did it.", o->flag, true));
+    if (const app::Option* o = app::ConsoleLook() ? Find("dev_unlock_all") : nullptr) {  // UWP PORT
+        Item i = Toggle("Unlock everything", "", o->flag, true);
+        i.show = [f = o->flag] { return std::string(*f ? "On" : "Off") + (*f != PonDevUnlockWanted() ? " (next start)" : ""); };
+        i.note = [f = o->flag] {
+            return std::string(*f ? "Every chapter, move, movie and extra is open." : "Chapters, moves and extras open as you play.") +
+                   " On and Off each have their own saved games. Counts from the next start.";
+        };
+        Add(Gameplay(std::move(i)));
+    }
+    if (const app::Option* o = Find("unlimited_health"))  // UWP PORT
+        Add(Gameplay(Toggle("Unlimited health", "Hits still land, but Neo's health stays full. A fall out of the level still counts.", o->flag, false)));
     {
         std::vector<std::pair<uint32_t, std::string>> c;
         for (uint32_t v = 0; v <= 100; v += 10) c.emplace_back(v, v ? std::to_string(v) + " %" : std::string("Hidden"));
@@ -224,6 +263,7 @@ Item Choice(const char* label, const char* help, uint32_t* value, std::vector<st
 
 void Init() {
     AddOwnItems();
+    hd_pack::Init();
     app::g_skip_logos = Cfg().skip_intro;
     app::g_xbox_language = Cfg().language ? Cfg().language : LanguageOfPc();
     LOGR("language: the console setting is %u", uint32_t(app::g_xbox_language));
@@ -286,8 +326,27 @@ bool Message(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     return false;
 }
 
+// UWP PORT: outside the menu: a word about the HD packs, top left, for some seconds
+static void Notice() {
+    float bar = -1;
+    const std::string s = hd_pack::Notice(bar);
+    if (s.empty()) return;
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    ImFont* font = ImGui::GetFont();
+    const float size = std::max(13.0f, screen.y / 32.0f), pad = size * 0.6f, edge = screen.y * 0.05f;
+    const ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s.c_str());
+    const float w = std::max(t.x, bar >= 0 ? size * 14 : 0.0f), h = t.y + (bar >= 0 ? size * 0.75f : 0.0f);
+    d->AddRectFilled(ImVec2(edge, edge), ImVec2(edge + w + pad * 2, edge + h + pad * 1.4f), IM_COL32(6, 16, 9, 225), size * 0.4f);
+    d->AddText(font, size, ImVec2(edge + pad, edge + pad * 0.7f), IM_COL32(235, 245, 235, 255), s.c_str());
+    if (bar < 0) return;
+    const ImVec2 p(edge + pad, edge + pad * 0.7f + t.y + size * 0.25f), q(p.x + w, p.y + size * 0.4f);
+    d->AddRectFilled(p, q, IM_COL32(0, 0, 0, 190), size * 0.2f);
+    d->AddRectFilled(p, ImVec2(p.x + std::max(size * 0.4f, w * bar), q.y), IM_COL32(90, 255, 130, 255), size * 0.2f);
+}
+
 void Ui(double) {
-    if (!g_open) return;
+    if (!g_open) return Notice();
     std::lock_guard lock(g_mu);
     if (!g_open) return;
     const ImGuiIO& io = ImGui::GetIO();
@@ -320,15 +379,22 @@ void Ui(double) {
         if (sel) d->AddRectFilled(ImVec2(a.x + size * 0.4f, y), ImVec2(a.x + width - size * 0.4f, y + line), IM_COL32(30, 110, 55, 255), size * 0.2f);
         const float ty = y + (line - size) * 0.5f;
         if (i < items) {
+            if (const float part = Items()[i].bar ? Items()[i].bar() : -1.0f; part >= 0) {  // UWP PORT
+                const ImVec2 p(a.x + width * 0.5f, y + line * 0.22f), q(a.x + width - size * 6.2f, y + line * 0.78f);
+                const float r = (q.y - p.y) * 0.5f;
+                d->AddRectFilled(p, q, IM_COL32(0, 0, 0, 170), r);
+                if (part > 0) d->AddRectFilled(p, ImVec2(p.x + std::max(r * 2, (q.x - p.x) * part), q.y), IM_COL32(90, 255, 130, 255), r);
+                d->AddRect(p, q, IM_COL32(150, 220, 165, 255), r);
+            }
             text(a.x + size, ty, sel ? IM_COL32_WHITE : white, Items()[i].label);
-            const std::string v = sel ? "<  " + Items()[i].show() + "  >" : Items()[i].show();
+            const std::string v = sel && !Items()[i].button ? "<  " + Items()[i].show() + "  >" : Items()[i].show();
             text(a.x + width - size - wide(v), ty, sel ? IM_COL32_WHITE : green, v);
         } else {
             text(a.x + size, ty, sel ? IM_COL32_WHITE : white, kLabel[i - items]);
         }
     }
     const float help_y = a.y + height - line * 1.9f;
-    const std::string help = g_row < items ? Items()[g_row].help : "F10, or hold Back and Start: close the menu.";
+    const std::string help = g_row < items ? Items()[g_row].note ? Items()[g_row].note() : Items()[g_row].help : app::ConsoleLook() ? "Hold View and Menu: close this menu." : "F10, or hold Back and Start: close the menu.";
     text(a.x + size, help_y, dim, help, width - size * 2);
     if (g_ask) {
         const std::string q = g_ask == 1 ? "Put every setting shown here back to its default?" : "Quit the game? Unsaved progress is lost.";

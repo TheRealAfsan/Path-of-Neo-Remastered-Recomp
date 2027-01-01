@@ -142,12 +142,24 @@ uint32_t RumbleStrength() {
 
 uint16_t g_extra[4][4] = {};  // LOCAL (PON) agent/haptics: SetExtraRumble (low, high, left trigger, right trigger)
 
+// UWP PORT: no rumble during a film or a skipped scene. The game counts its rumble down in its own frames, which stand still there, so
+// what it had set last went on through the film and after it. That old value stays silent until the game sets another one.
+bool Quiet() { return app::FilmIsOn() || app::g_skip_turbo.load() != 0; }
+bool GameMuted(int port) {
+    static struct { bool on; uint16_t l, r; } old[4];
+    auto& o = old[port];
+    if (Quiet()) { o = {true, g_rumble[port][0], g_rumble[port][1]}; return true; }
+    if (o.on && (o.l != g_rumble[port][0] || o.r != g_rumble[port][1])) o.on = false;
+    return o.on;
+}
+
 void ApplyRumble(int port) {
     if (!g_pads[port] && !g_fake[port]) return;
-    const uint32_t k = RumbleStrength();
+    const uint32_t k = GameMuted(port) ? 0 : RumbleStrength();
+    const bool quiet = Quiet();
     // LOCAL (PON) agent/haptics: the haptics engine's pulses on top of the game's rumble (the stronger of the two)
-    const uint16_t l = std::max(uint16_t(std::min<uint32_t>(g_rumble[port][0] * k / 100, 0xFFFF)), g_extra[port][0]);
-    const uint16_t r = std::max(uint16_t(std::min<uint32_t>(g_rumble[port][1] * k / 100, 0xFFFF)), g_extra[port][1]);
+    const uint16_t l = std::max(uint16_t(std::min<uint32_t>(g_rumble[port][0] * k / 100, 0xFFFF)), quiet ? uint16_t(0) : g_extra[port][0]);
+    const uint16_t r = std::max(uint16_t(std::min<uint32_t>(g_rumble[port][1] * k / 100, 0xFFFF)), quiet ? uint16_t(0) : g_extra[port][1]);
     const uint32_t both = uint32_t(l) << 16 | r;
     if (PadLog() && both != g_sent[port])
         LOGR("pad: rumble port %d left %u right %u (game %u %u, strength %u%%) on %s", port + 1, unsigned(l), unsigned(r),
@@ -167,6 +179,7 @@ void ApplyRumble(int port) {
 // LOCAL (PON): renew a running rumble (same values: SDL only moves its end time, nothing is sent). Called from Poll, i.e.
 // the game's XInputGetState, under g_lock.
 void RefreshRumble(int port) {
+    if (port >= 0 && port < 4 && g_sent[port] && g_sent[port] != ~0u && Quiet()) { ApplyRumble(port); return; }  // UWP PORT
     if (port < 0 || port >= 4 || !g_pads[port] || g_feedback_stopped || !g_sent[port] || g_sent[port] == ~0u) return;
     const uint64_t now = SDL_GetTicks();
     if (now - g_rumble_ms[port] < kRumbleRefreshMs) return;
@@ -890,7 +903,17 @@ void PumpThread() {
         uint16_t motors[4][2];
         {
             std::unique_lock l(t.m);
-            t.ask.wait(l, [&] { return t.asked != t.made; });
+            // UWP PORT: motors run and nobody asks (a level loads): look every 100 ms, so their time can end
+            while (!t.ask.wait_for(l, std::chrono::milliseconds(100), [&] { return t.asked != t.made; })) {
+                l.unlock();
+                {
+                    std::lock_guard lock(g_lock);
+                    bool on = false;
+                    for (int i = 0; i < 4; i++) on = on || (g_pads[i] && ((g_sent[i] && g_sent[i] != ~0u) || g_extra[i][2] || g_extra[i][3]));
+                    if (on) UpdatePads();
+                }
+                l.lock();
+            }
             round = t.asked;
             ports = t.fresh;
             t.fresh = 0;

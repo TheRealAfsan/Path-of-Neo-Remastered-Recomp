@@ -76,12 +76,24 @@ bool PonLevelSelectOpen() { return g_open; }
 
 // LOCAL (PON): dev_unlock_all / PON_UNLOCK=1 (with developer tools): the real save folder is never touched. The game runs on a copy
 // (hdd_dev<N> beside hdd<N>, made fresh at every start), so whatever the unlocked menus make the game save stays in the copy.
+// UWP PORT: the choice is fixed once the save drive is picked: the settings menu can change it while the game runs, and saves and
+// checkpoint must stay in the drive this run started with. The menu's choice counts from the next start.
+static std::atomic<int> g_unlock_run{-1};
 bool PonDevUnlockWanted() {
+    if (const int run = g_unlock_run; run >= 0) return run != 0;
     static const bool env = [] { const char* t = std::getenv("PON_UNLOCK"); return t && *t && *t != '0'; }();
     return pon_dev_unlock_all || env;  // LOCAL (PON): a normal launcher option now, no developer tools needed
 }
 
 std::wstring PonDevHddName(const std::wstring& hdd) {
+    g_unlock_run = PonDevUnlockWanted() ? 1 : 0;  // UWP PORT
+    pon_ls::SetUnlockAll(PonDevUnlockWanted());
+    LOGR("levelselect: unlock everything is %s for this run", PonDevUnlockWanted() ? "on" : "off");
+    if (std::getenv("PON_TEST_SAVES")) {  // UWP PORT: a test run keeps away from the player's saves and checkpoint
+        const wchar_t* t = PonDevUnlockWanted() ? L"hdd_test" : L"hdd_test_normal";
+        LOGR("test run: its own save drive %ls", t);
+        return t;
+    }
     if (!PonDevUnlockWanted()) return hdd;
     // LOCAL (PON): this runs after the launcher, so the toggle the player set there is known. PonLevelSelectInit ran before the
     // launcher, with the setting still off, and the unlock never started (levels stayed locked)
@@ -90,6 +102,13 @@ std::wstring PonDevHddName(const std::wstring& hdd) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path src = app::ExeDir() / hdd, dst = app::ExeDir() / (hdd + L"_dev");
+    // UWP PORT: with the switch in the settings menu the player goes back and forth, so the two sets of saves stay apart: once the
+    // unlocked set is there, nothing from the normal one replaces it (below, a newer normal save would delete the unlocked one)
+    if (app::ConsoleLook() && fs::exists(dst / "E" / "UDATA", ec)) {
+        LOGR("levelselect: unlock all is on: its own saves (%ls) are used as they are", dst.c_str());
+        return hdd + L"_dev";
+    }
+    ec.clear();
     // LOCAL (PON) agent/unlock: the copy is KEPT between runs (it was wiped at every start, so a game started in this mode was gone
     // the next time and the player had to start a new game again). Each start adds what the real drive has and the copy lacks, and
     // a save folder the player has since played in normal mode (newer in the real drive) replaces the copy's.

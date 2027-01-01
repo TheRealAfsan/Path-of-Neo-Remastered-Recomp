@@ -294,7 +294,11 @@ void Keyboard2Pad(input::Pad& p) {
 bool PonP2OnKeyboard() { return P2Keyboard(); }
 bool PonP1PadLost() { return app::coop::Get().mode == app::coop::kLocal && g_p1_locked && !g_pad_there[0] && !P2OnPad1(); }
 bool PonP2TookPad1() { return P2OnPad1(); }
+#ifdef PON_UWP  // UWP PORT: no keyboard player on the Xbox (it kept the rumble off)
+bool PonP1OnKeyboard() { return false; }
+#else
 bool PonP1OnKeyboard() { return g_keyboard && !P2WholeKeyboard() && !P1BoundTwoPads() && !P1OnlyPad() && (g_p1_keys || !g_pad_there[0]); }
+#endif
 int PonP1Key(int glyph) {
     static const int kAnaOf[] = {0, 1, 2, 3, 5, 4, 6, 7}, kBtnOf[] = {5, 4, -1, 0, 1, -1};
     if (glyph < 0 || glyph >= 14) return 0;

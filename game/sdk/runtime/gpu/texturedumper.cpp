@@ -39,6 +39,7 @@
 using Microsoft::WRL::ComPtr;
 
 namespace gpu::texturedumper {
+std::atomic<bool> g_pack_busy{false};  // UWP PORT: src/common/hd_pack.cpp is writing the pack: it is listed once that ends
 
 namespace {
 
@@ -439,11 +440,24 @@ bool ReadPng(const fs::path& path, Image& img) {
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapSource> bgra;
+    ComPtr<IWICStream> stream;
     HRESULT hr = wic ? S_OK : E_FAIL;
-    if (SUCCEEDED(hr)) {
-        hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
-                                            &decoder);
+    // UWP PORT: read here and decoded from memory: Windows' own decoder may not open files on a USB drive for an app
+    std::vector<uint8_t> bytes;
+    if (HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        f != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER n{};
+        DWORD did = 0;
+        if (GetFileSizeEx(f, &n) && n.QuadPart > 0 && n.QuadPart < (256ll << 20)) {
+            bytes.resize(size_t(n.QuadPart));
+            if (!ReadFile(f, bytes.data(), DWORD(bytes.size()), &did, nullptr) || did != bytes.size()) bytes.clear();
+        }
+        CloseHandle(f);
     }
+    if (bytes.empty()) return false;
+    if (SUCCEEDED(hr)) hr = wic->CreateStream(&stream);
+    if (SUCCEEDED(hr)) hr = stream->InitializeFromMemory(bytes.data(), DWORD(bytes.size()));
+    if (SUCCEEDED(hr)) hr = wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
     if (SUCCEEDED(hr)) hr = decoder->GetFrame(0, &frame);
     if (SUCCEEDED(hr)) hr = WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, frame.Get(), &bgra);
     UINT w = 0;
@@ -547,7 +561,7 @@ bool LatchSettings() {
     if (now == g.set) return false;
     g.set = now;
     fs::path root = app::ExeDir() / "textures";
-    g.pack_dir = root / "replacement";
+    g.pack_dir = app::HdRoot(0) / "textures" / "replacement";  // UWP PORT: or on the USB drive
     if (now.dumping) {
         g.dump_dir = root / "dumps";
         std::error_code ec;
@@ -566,7 +580,11 @@ bool LatchSettings() {
 void EnsureWatch() {
     if (g.watch != INVALID_HANDLE_VALUE || g.watch_tries++ % kWatchRetry) return;
     g.watch = FindFirstChangeNotificationW(g.pack_dir.c_str(), TRUE, kPackChanges);
-    if (g.watch != INVALID_HANDLE_VALUE) g.changed = Clock::time_point{};
+    if (g.watch != INVALID_HANDLE_VALUE) { g.changed = Clock::time_point{}; return; }
+    // UWP PORT: a USB drive cannot be watched by an app: listed once
+    static fs::path listed;
+    std::error_code ec;
+    if (listed != g.pack_dir && fs::exists(g.pack_dir, ec)) listed = g.pack_dir, g.changed = Clock::time_point{};
 }
 
 void NoteFolderChange(Clock::time_point now) {
@@ -579,6 +597,14 @@ void NoteFolderChange(Clock::time_point now) {
 
 // lists the pack once its folder is watched, then again once its files changed and settled; true when listed
 bool UpdatePackFiles() {
+    if (g_pack_busy) return false;
+    static uint32_t place = app::HdRootVersion();  // UWP PORT: the pack moved to or from the USB drive
+    if (const uint32_t v = app::HdRootVersion(); v != place) {
+        place = v;
+        g.pack_dir = app::HdRoot(0) / "textures" / "replacement";
+        if (g.watch != INVALID_HANDLE_VALUE) FindCloseChangeNotification(g.watch), g.watch = INVALID_HANDLE_VALUE;
+        g.watch_tries = 0;
+    }
     Clock::time_point now = Clock::now();
     EnsureWatch();
     NoteFolderChange(now);

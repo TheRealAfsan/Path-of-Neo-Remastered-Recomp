@@ -42,6 +42,11 @@ namespace hx {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+#ifdef PON_UWP  // UWP PORT: shortest pulse of a pad with spinning motors (Worker)
+constexpr double kMotorMs = 150, kMotorHoldMs = 90;
+#else
+constexpr double kMotorMs = 0;
+#endif
 double Now() {
     static const auto t0 = Clock::now();
     return std::chrono::duration<double>(Clock::now() - t0).count();
@@ -444,16 +449,26 @@ void Worker() {
                     // envelope of the patterns: low parts on the big motor, the rest on the small one
                     for (const Voice& v : ps.voices) {
                         const double vt = t - v.start - v.p.delay_ms / 1000.0, len = v.p.ms / 1000.0;
+#ifdef PON_UWP
+                        // UWP PORT: spinning motors need about 50 ms to start, so the DualSense's 20..70 ms taps were hardly felt: a
+                        // part runs at least kMotorMs, holds its level for kMotorHoldMs, then fades; at full strength
+                        const double run = std::max(len, kMotorMs / 1000.0), hold = std::min(kMotorHoldMs / 1000.0, run * 0.6);
+                        if (vt < 0 || vt > run) continue;
+                        const double att = std::max(0.0005, v.p.attack_ms / 1000.0);
+                        const double fade = vt < hold ? 1.0 : 1.0 - (vt - hold) / (run - hold);
+                        const float e = v.gain * std::max(v.p.left, v.p.right) > 0.0f ? float((vt < att ? vt / att : 1.0) * fade) : 0.0f;
+#else
                         if (vt < 0 || vt > len) continue;
                         const double att = std::max(0.0005, v.p.attack_ms / 1000.0);
                         const float e = float((vt < att ? vt / att : 1.0) * std::exp(-v.p.decay * vt / len)) * v.gain *
                                         std::max(v.p.left, v.p.right);
+#endif
                         if (v.p.freq < 110.0f) low = std::max(low, e); else high = std::max(high, e);
                         trig = std::max(trig, e * v.p.trigger);
                     }
-                    if (o == Output::DryRun) DropFinishedLocked(ps, t);
+                    if (o == Output::DryRun) DropFinishedLocked(ps, k.family == 3 ? t : t - kMotorMs / 1000.0);
                 }
-                if (o == Output::Rumble) DropFinishedLocked(ps, t);
+                if (o == Output::Rumble) DropFinishedLocked(ps, t - kMotorMs / 1000.0);
                 if (k.family == 3 && (k.real || k.fake)) {
                     const bool kick = t < ps.kick_until;
                     std::memcpy(r2, kick ? ps.kick_r2 : ps.rest_r2, 11);
@@ -484,7 +499,8 @@ void Worker() {
                 const uint16_t tr = uint16_t(std::clamp(trig * s, 0.0f, 1.0f) * 65535.0f);
                 PortState& ps = g_ports[p];
                 auto q = [](uint16_t v) { return uint16_t(v >> 11); };  // only real changes go out
-                if (q(lo) != q(ps.extra_sent[0]) || q(hi) != q(ps.extra_sent[1]) || q(tr) != q(ps.extra_sent[2])) {
+                const bool off = !lo && !hi && !tr && (ps.extra_sent[0] | ps.extra_sent[1] | ps.extra_sent[2]);  // UWP PORT: the last faint step to 0 goes out too
+                if (off || q(lo) != q(ps.extra_sent[0]) || q(hi) != q(ps.extra_sent[1]) || q(tr) != q(ps.extra_sent[2])) {
                     ps.extra_sent[0] = lo; ps.extra_sent[1] = hi; ps.extra_sent[2] = tr;
                     input::SetExtraRumble(p, lo, hi, 0, tr);
                 }

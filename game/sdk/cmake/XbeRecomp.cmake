@@ -22,7 +22,10 @@ set(SDL_GPU OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 # guest threads read the pads, which SDL's debug-only main thread checks reject
 set(SDL_ASSERTIONS release CACHE STRING "" FORCE)
-FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
+if(PON_UWP)  # UWP PORT: of SDL3 only the headers (uwp/sdl_pad.cpp): fetched, not built
+    set(PON_SDL_HEADERS_ONLY SOURCE_SUBDIR headers-only)
+endif()
+FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE ${PON_SDL_HEADERS_ONLY})
 # the Vulkan renderer loads vulkan-1.dll at run time: the headers alone
 FetchContent_Declare(vulkan_headers GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git GIT_TAG v1.4.304
     GIT_SHALLOW TRUE)
@@ -77,6 +80,10 @@ add_executable(xbe_symbols ${XBE_SDK_DIR}/tools/symbols/main.cpp)
 target_include_directories(xbe_symbols PRIVATE ${XBE_SDK_DIR}/runtime)
 target_compile_definitions(xbe_symbols PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_symbols PRIVATE Zydis tomlplusplus::tomlplusplus)
+if(PON_UWP)  # UWP PORT: the app must not get the desktop libraries CMake adds to everything; these two tools need them
+    target_link_libraries(xbe_recomp PRIVATE kernel32 user32 advapi32 shell32 ole32)
+    target_link_libraries(xbe_symbols PRIVATE kernel32 user32 advapi32 shell32 ole32)
+endif()
 
 set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -89,6 +96,15 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
 
 file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
+if(PON_UWP)  # UWP PORT: the desktop-only parts stay out, uwp/ stands in for them
+    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(launcher|launcher_gameart|launcher_lobby|launcher_music|launcher_online|launcher_room|d3d11|vulkan[a-z_]*|spirv|splash|game_setup|game_code)\\.cpp$")
+    list(FILTER XBE_IMGUI_SOURCES EXCLUDE REGEX "imgui_impl_(win32|dx11|vulkan)")
+    file(GLOB PON_UWP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/uwp/*.cpp)
+    list(APPEND XBE_RUNTIME_SOURCES ${PON_UWP_SOURCES})
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/uwp/sdl_pad.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/uwp/uwp_app.cpp PROPERTIES INCLUDE_DIRECTORIES
+        "${CMAKE_CURRENT_SOURCE_DIR}/uwp/compat;${PON_CPPWINRT}" COMPILE_OPTIONS "-fdelayed-template-parsing;-w")
+endif()
 # SDL's headers go to the input code alone (it is linked LINK_ONLY)
 set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
@@ -133,9 +149,17 @@ function(add_xbe_image target xbe config partitions game_dir)
     target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_compile_options(${target} PRIVATE -fno-strict-aliasing -gline-tables-only)  # LOCAL (PON) agent/opt: real function names in the PDB for the sampler
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
-    target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers $<LINK_ONLY:SDL3::SDL3-static> d3d11 d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
-    target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
-    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)
+    if(PON_UWP)  # UWP PORT
+        target_compile_definitions(${target} PRIVATE PON_UWP=1)
+        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/uwp)
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers WindowsApp d3d12 dxgi dxguid d3dcompiler xaudio2 ${GEN}/code.lib)
+        target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/appcontainer,/errorlimit:0 "-Wl,/libpath:${PON_STORE_LIBS}"
+            -Wl,/nodefaultlib:kernel32.lib,/nodefaultlib:user32.lib,/nodefaultlib:gdi32.lib,/nodefaultlib:advapi32.lib,/nodefaultlib:ole32.lib,/nodefaultlib:shell32.lib,/nodefaultlib:winmm.lib,/nodefaultlib:dbghelp.lib,/nodefaultlib:setupapi.lib,/nodefaultlib:pdh.lib,/nodefaultlib:hid.lib,/nodefaultlib:imm32.lib,/nodefaultlib:imm32,/nodefaultlib:bcrypt.lib)
+    else()
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers $<LINK_ONLY:SDL3::SDL3-static> d3d11 d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
+        target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
+        target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)
+    endif()
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_DXC_DIR}/dxcompiler.dll ${XBE_DXC_DIR}/dxil.dll
                 $<TARGET_FILE_DIR:${target}>)

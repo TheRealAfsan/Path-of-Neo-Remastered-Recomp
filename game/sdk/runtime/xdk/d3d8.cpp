@@ -36,6 +36,7 @@
 #include "app/test_dialog.h"  // LOCAL (PON): no modal dialogs in self tests
 
 float etm_present_aspect();  // LOCAL (PON): src/common/local_stubs.cpp
+extern bool pon_menu_shape_fix;  // UWP PORT: src/common/local_stubs.cpp
 
 using namespace kernel;
 
@@ -1695,13 +1696,16 @@ static bool PonSqueeze2D(const uint8_t* v, uint32_t used, uint32_t stride) {
     g_state.hud_both = gpu::g_hud_half == 2;  // LOCAL (PON) agent/coopsweep
     g_state.hud2 = gpu::g_hud_half == 1;  // LOCAL (PON) agent/split60
     if (g_pon_skip_draw) return false;
-    const float s = (16.0f / 9.0f) / ::etm_present_aspect();
+    float s = (16.0f / 9.0f) / ::etm_present_aspect();
     // LOCAL (PON) agent/split60: under split screen the game's HUD (player 1's) is fitted into player 1's half (it ran across
     // the split line on a 21:9 screen, the user's 3440x1440 report): its box keeps its shape, scaled to the half
     const int split_view = gpu::g_split_view.load(std::memory_order_relaxed);
     const bool split = split_view >= 0 && gpu::g_hud_half != 2;  // 2: subtitles and prompts, once over both halves
     const bool wide = s <= 0.995f;
-    if (!wide && !split) return false;
+    // UWP PORT: at 16:9 the 2D pieces are drawn at 3/4 of the width, about the middle: they are made for 4:3
+    const bool fit = !wide && !split && ::pon_menu_shape_fix;
+    if (fit) s = 0.75f;
+    if (!wide && !split && !fit) return false;
     if (wide && !split && PonFilmFill(v, used, stride, s)) return true;
     float c[4];
     std::memcpy(c, g_state.vsc[97].data(), 16);
@@ -1717,6 +1721,14 @@ static bool PonSqueeze2D(const uint8_t* v, uint32_t used, uint32_t stride) {
         hi = std::max(hi, x);
         ylo = std::min(ylo, y);
         yhi = std::max(yhi, y);
+    }
+    // UWP PORT: the aim marker lies on its target in the 3D picture: made round about its own middle, not moved to the screen's
+    if (fit && gpu::g_mark_x > -50.0f) {
+        c[2] += c[0] * gpu::g_mark_x * (1.0f - s);
+        c[0] *= s;
+        std::memcpy(g_state.vsc[97].data(), c, 16);
+        gpu::MarkVsc(97);
+        return true;
     }
     // the game already pillarboxed this draw for the wide frame (its films and the loading screen: c1 = frame * s, centred)
     if (wide && std::fabs(c[0] - fw * s) < 1.5f && std::fabs(c[2] - fw * (1.0f - s) * 0.5f) < 1.5f) {
@@ -1749,6 +1761,7 @@ static bool PonSqueeze2D(const uint8_t* v, uint32_t used, uint32_t stride) {
             gpu::MarkVsc(97);
             return true;
         }
+        if (fit) return false;  // UWP PORT: films and full screen pictures keep the whole width, no black sides
         gpu::TextureDesc d;
         if (!g_state.textures[0] || !gpu::Describe(g_state.textures[0], d) || d.width < 128 || d.linear) return false;
     }

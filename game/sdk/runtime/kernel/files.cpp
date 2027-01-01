@@ -353,7 +353,7 @@ static bool IsLogoFilm(const std::string& name) {
     const size_t cut = name.find_last_of("\\/");
     const std::string file = name.substr(cut == std::string::npos ? 0 : cut + 1);
     for (const char* logo : {"Atari.sfd", "Shiny.sfd", "thx_logo.sfd", "wb_logo.sfd", "WB_Green.sfd", "Pon_Trailer.sfd"})
-        if (!_stricmp(file.c_str(), logo)) return true;
+        if (!_stricmp(file.c_str(), logo)) return !(app::ConsoleLook() && !_stricmp(logo, "Pon_Trailer.sfd"));  // UWP PORT: the Xbox menu plays the trailer when left alone
     return false;
 }
 

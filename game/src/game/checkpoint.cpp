@@ -27,7 +27,7 @@ struct Checkpoint {
     char name[kNameMax] = {};
 };
 
-const wchar_t* Hdd() { return PonDevUnlockWanted() ? L"hdd_dev" : L"hdd"; }
+const wchar_t* Hdd() { return std::getenv("PON_TEST_SAVES") ? (PonDevUnlockWanted() ? L"hdd_test" : L"hdd_test_normal") : PonDevUnlockWanted() ? L"hdd_dev" : L"hdd"; }
 std::filesystem::path File() { return app::ExeDir() / Hdd() / "pon_checkpoint.txt"; }
 
 bool Read(Checkpoint& c) {

@@ -131,6 +131,7 @@ Effects WantedEffects(uint32_t allow) {
     Effects fx;
     fx.fxaa = aa >= 0 ? aa != 0 : s.fx_antialiasing;
     fx.grade = std::min(grade >= 0 ? uint32_t(grade) : uint32_t(s.fx_colour_grade), 2u);
+    if (grade < 0 && g_lighting) fx.grade = std::min(g_lighting, 3u) + 2;  // UWP PORT: the Lighting setting goes before the colour grade
     fx.sharpen = sharpen >= 0 ? uint32_t(sharpen) : s.fx_sharpen;
     fx.bloom = bloom >= 0 ? uint32_t(bloom) : s.fx_bloom;
     fx.ao = ao >= 0 ? uint32_t(ao) : s.fx_ssao;
@@ -159,6 +160,7 @@ Effects WantedEffects(uint32_t allow) {
     if (!(allow & kFxGrade)) fx.grade = 0;
     if (!(allow & kFxSharpen)) fx.sharpen = 0;
     if (!(allow & kFxBloom)) fx.bloom = 0;
+    if (fx.grade >= 3) fx.bloom = std::max(fx.bloom, 55u);  // UWP PORT: these looks have a softer glow
     if (!(allow & kFxAo)) fx.ao = 0;
     if (!(allow & kFxShafts)) fx.shafts = 0;
     if (!(allow & kFxBeams)) fx.beam_strength = 0, fx.beams = false;

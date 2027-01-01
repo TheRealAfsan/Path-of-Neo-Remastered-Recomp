@@ -177,6 +177,7 @@ std::vector<UnlockEntry> g_unlock_list;
 void ApplyUnlock() {
     constexpr uint32_t kTable = 0x282A50, kRecords = 0x2F04EC, kExtras = 0x2F04D8, kCheats = 0x2EFCDC;
     if (kernel::R32(kGameState) == 0) return;
+    if (!g_unlock && app::ConsoleLook()) return;  // UWP PORT: the switch off means the game as it shipped: chapters open as they are reached
     if (g_unlock_list.empty()) {
         std::lock_guard lock(g_mu);
         if (g_levels.empty()) return;

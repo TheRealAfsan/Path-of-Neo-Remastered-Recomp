@@ -43,10 +43,13 @@ extern bool pon_responsive_movement;  // src/game/movement.cpp
 extern uint32_t pon_pad_layout;        // src/game/movement.cpp: 0 Original, 1 Modern
 extern uint32_t pon_turn_speed;        // LOCAL (PON): src/game/movement.cpp: 0 Normal, 1 Fast, 2 Very fast
 extern uint32_t pon_button_prompts;    // LOCAL (PON): sdk/runtime/gpu/pad_glyphs.cpp: 0 Auto, 1 Xbox, 2 PlayStation, 3 Nintendo
+extern bool pon_menu_shape_fix;        // UWP PORT: local_stubs.cpp
+extern uint32_t pon_film_aspect;       // UWP PORT: local_stubs.cpp: shape of full screen films in hundredths (143 = 10:7), 0 whole width
 void PonShortcutsInit();
 // levelselect_ui.cpp (LOCAL (PON): developer level select)
 extern bool pon_developer_tools;
 extern bool pon_dev_unlock_all;  // LOCAL (PON)
+extern bool pon_unlimited_health;  // UWP PORT: unlimited.cpp
 void PonLevelSelectInit();
 void PonLevelSelectUi();
 void PonLevelSelectPad(int, input::Pad&);
@@ -166,6 +169,10 @@ std::vector<app::Option> Options() {
     o.push_back({"button_prompts", nullptr, &pon_button_prompts});  // LOCAL (PON): 0 Auto (the pad in use), 1 Xbox, 2 PlayStation, 3 Nintendo
     o.push_back({"haptic_strength", nullptr, &pon_haptic_strength});  // LOCAL (PON) agent/haptics: 0..150 %, 0 off (haptics_engine.cpp)
     o.push_back({"turn_speed", nullptr, &pon_turn_speed});        // LOCAL (PON): 0 Normal x1, 1 Fast x2 (default), 2 Very fast x4
+    o.push_back({"menu_shape_fix", &pon_menu_shape_fix, nullptr});  // UWP PORT
+    o.push_back({"film_aspect", nullptr, &pon_film_aspect});      // UWP PORT
+    o.push_back({"unlimited_health", &pon_unlimited_health, nullptr});  // UWP PORT
+    o.push_back({"lighting", nullptr, &gpu::g_lighting});  // UWP PORT
     o.push_back({"developer_tools", &pon_developer_tools, nullptr});  // LOCAL (PON): F7 level select overlay, off by default
     o.push_back({"dev_unlock_all", &pon_dev_unlock_all, nullptr});  // LOCAL (PON): developer tools: every shipped level / extra unlocked in the game's menus, saves go to a dev copy
     return o;
@@ -252,5 +259,5 @@ const app::GameInfo app::kGame = {
             }
         }
     },
-    .rumble = [](int port, uint16_t& l, uint16_t& r) { if (app::g_skip_turbo.load()) l = r = 0; hx::GameRumble(port, l, r); },  // LOCAL (PON) agent/skip: silent  // LOCAL (PON) agent/haptics: DualSense HD hum
+    .rumble = [](int port, uint16_t& l, uint16_t& r) { if (app::g_skip_turbo.load()) { uint16_t a = 0, b = 0; hx::GameRumble(port, a, b); } else hx::GameRumble(port, l, r); /* UWP PORT: the motors: input.cpp Quiet() keeps the value, to know it as old */ },  // LOCAL (PON) agent/skip: silent  // LOCAL (PON) agent/haptics: DualSense HD hum
 };

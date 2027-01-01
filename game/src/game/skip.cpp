@@ -24,6 +24,7 @@
 
 #include "app/app.h"
 #include "common/features.h"
+#include "common/matrix_rain.h"  // UWP PORT
 #include "core/input.h"
 #include "core/log.h"
 #include "game/coop.h"
@@ -230,6 +231,7 @@ void Ui() {
     const float w = io.DisplaySize.x, h = io.DisplaySize.y, size = std::max(16.0f, h / 38.0f);
     ImFont* font = ImGui::GetFont();
     if (g_turbo.load() || g_cover.load() > 0) {
+        if (app::ConsoleLook()) return pon_rain::Draw(dl, w, h, Now(), 1.0f);  // UWP PORT: falling code instead of "Skipping..."
         dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 255));
         const char* t = "Skipping...";
         const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, t);
@@ -240,6 +242,22 @@ void Ui() {
     const double age = Now() - g_hint_from.load();
     if (age > 5.0) return;
     const float alpha = float(std::clamp(5.0 - age, 0.0, 1.0));
+    if (app::ConsoleLook()) {  // UWP PORT: the controller's Menu button (a round button with three lines) and "Skip"
+        const float fs = std::max(18.0f, h / 23.0f), r = fs * 0.58f, gap = fs * 0.42f, in = fs * 0.42f, edge = h * 0.05f;
+        const ImVec2 word = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, "Skip");
+        const float bh = r * 2 + in, bw = in * 0.5f + r * 2 + gap + word.x + in * 1.6f;
+        const ImVec2 a(w - edge - bw, h - edge - bh), b(w - edge, h - edge), c(a.x + in * 0.5f + r, a.y + bh * 0.5f);
+        auto col = [&](int r8, int g8, int b8, int a8) { return IM_COL32(r8, g8, b8, int(float(a8) * alpha)); };
+        dl->AddRectFilled(a, b, col(16, 16, 16, 190), bh * 0.5f);
+        dl->AddCircleFilled(c, r, col(58, 58, 58, 255), 40);
+        dl->AddCircle(c, r, col(215, 215, 215, 255), 40, std::max(1.0f, fs * 0.055f));
+        for (int i = -1; i <= 1; i++) {
+            const float y = c.y + float(i) * r * 0.36f, half = r * 0.46f, t = std::max(1.0f, r * 0.075f);
+            dl->AddRectFilled(ImVec2(c.x - half, y - t), ImVec2(c.x + half, y + t), col(255, 255, 255, 255));
+        }
+        dl->AddText(font, fs, ImVec2(c.x + r + gap, c.y - word.y * 0.5f), col(255, 255, 255, 255), "Skip");
+        return;
+    }
     // the button's name on the pad in use, and the keyboard's key
     const int family = pon_button_prompts == 1 ? 1 : pon_button_prompts == 2 ? 3 : pon_button_prompts == 3 ? 4 : input::Family(0);
     const char* button = family == 2 || family == 3 ? "OPTIONS" : family == 4 ? "+" : family == 1 ? "MENU" : nullptr;

@@ -37,6 +37,8 @@ bool HasLabel(uint32_t movie, const char* want) {
 }
 }  // namespace
 
+bool PonStartUp() { return g_boot.load() == kWaiting; }  // UWP PORT: before the autosave notice (coop.cpp LegalCentre)
+
 // called for every polled pad (src/common/game_info.cpp)
 void PonBootPad(int port, input::Pad& pad) {
     if (port != 0 || g_boot.load() != kPressing) return;

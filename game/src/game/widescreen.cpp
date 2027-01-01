@@ -15,6 +15,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
+#include "gpu/backend.h"
 #include "kernel/kernel.h"
 
 namespace pon_net { bool Online(); }  // netplay.cpp
@@ -96,6 +97,28 @@ void ApplyPixelAspect() {
     WriteF(kPixAspectInv, 1.0f / v);
 }
 
+#ifdef PON_UWP
+// LOCAL (PON) uwp: an in-engine cutscene draws into the middle 3/4 of the picture's height (720x480: y 60, h 360; the effects'
+// 512x256 pictures: y 32, h 192) with a camera made for the whole 16:9 picture, so people came out 4/3 too wide, with the bars
+// and without them (IMAX mode). IMAX mode gives the scene the whole height here: same camera, right shape, no bars.
+// Called inside 0x160FED, which 0x161C18 (view: rect +0xA4 left, top, right, bottom; scale +0x1D8; offset +0x1E8) calls after
+// it worked out the scale and before it makes the viewport from the rect and its local height [ebp-8]. PON_CUT_SHAPE=0: off.
+void FullHeightCutscene(const X86Context& ctx) {
+    static const bool off = [] { const char* v = std::getenv("PON_CUT_SHAPE"); return v && *v == '0'; }();
+    if (off || !gpu::g_imax || pon_net::Online() || app::SplitSession()) return;
+    if (kernel::R32(ctx.ebp + 4) != 0x161CAE) return;  // only from 0x161C18
+    const uint32_t view = ctx.esi, caller = kernel::R32(ctx.ebp);
+    const float left = ReadF(view + 0xA4), top = ReadF(view + 0xA8), right = ReadF(view + 0xAC), bottom = ReadF(view + 0xB0);
+    const float whole = top + bottom, h = bottom - top;
+    if (left != 0.0f || right < 64.0f || top < 8.0f || whole < 64.0f || std::fabs(h / whole - 0.75f) > 0.02f) return;
+    if (std::fabs(ReadF(view + 0x1EC) - whole * 0.5f) > whole * 0.05f) return;  // not centred in its picture (camera shake moves it a little)
+    LOG_FIRST(4, "view: a cutscene's %.0fx%.0f at y %.0f gets the whole height %.0f", right, h, top, whole);
+    WriteF(view + 0xA8, 0.0f);
+    WriteF(view + 0xB0, whole);
+    WriteF(view + 0x1DC, -whole * 0.5f);
+    WriteF(caller - 8, whole);
+}
+#endif
 }  // namespace
 
 // Mid function hooks, declared in config/game.toml ([[hook]]).
@@ -107,7 +130,10 @@ void pon_wide_flag(X86Context&, uint8_t*) { ApplyWideFlag(); }
 void pon_display_aspect(X86Context&, uint8_t*) { ApplyPixelAspect(); }
 
 // 0x161161 in 0x160FED: the view sets the viewport constants (hardware slots 0 / 1); keeps the aspect current
-void pon_view_constants(X86Context&, uint8_t*) {
+void pon_view_constants([[maybe_unused]] X86Context& ctx, uint8_t*) {
     ApplyWideFlag();
     ApplyPixelAspect();
+#ifdef PON_UWP
+    FullHeightCutscene(ctx);
+#endif
 }
