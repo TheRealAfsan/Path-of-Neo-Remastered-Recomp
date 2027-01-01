@@ -213,6 +213,8 @@ void AddOwnItems() {
     }
     Add(Gameplay(Toggle("Keep checkpoint", "Continuing a saved game goes back to your last checkpoint.", &Cfg().keep_checkpoint, true)));  // LOCAL (PON) agent/netroom: Gameplay
     Add(Gameplay(Toggle("Skip intro", "Goes past the start-up logos. Takes effect at the next start.", &Cfg().skip_intro, true)));  // LOCAL (PON) agent/netroom: Gameplay
+    Add(Choice("Lighting", "PS2 mood: brighter shadows, a soft glow and a green mist. In between and Soft: brighter, with less colour.",  // UWP PORT
+               &gpu::g_lighting, {{0, "Original"}, {1, "PS2 mood"}, {2, "In between"}, {3, "Soft"}}, app::ConsoleLook() ? 1 : 0));
     if (const app::Option* o = Find("menu_shape_fix"))  // UWP PORT
         Add(Toggle("Menu shape fix", "Menus, words and buttons in their right shape, health bars out to the sides. Off: stretched wide, as the game did it.", o->flag, true));
     if (const app::Option* o = app::ConsoleLook() ? Find("dev_unlock_all") : nullptr) {  // UWP PORT

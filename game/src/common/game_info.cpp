@@ -172,6 +172,7 @@ std::vector<app::Option> Options() {
     o.push_back({"menu_shape_fix", &pon_menu_shape_fix, nullptr});  // UWP PORT
     o.push_back({"film_aspect", nullptr, &pon_film_aspect});      // UWP PORT
     o.push_back({"unlimited_health", &pon_unlimited_health, nullptr});  // UWP PORT
+    o.push_back({"lighting", nullptr, &gpu::g_lighting});  // UWP PORT
     o.push_back({"developer_tools", &pon_developer_tools, nullptr});  // LOCAL (PON): F7 level select overlay, off by default
     o.push_back({"dev_unlock_all", &pon_dev_unlock_all, nullptr});  // LOCAL (PON): developer tools: every shipped level / extra unlocked in the game's menus, saves go to a dev copy
     return o;
