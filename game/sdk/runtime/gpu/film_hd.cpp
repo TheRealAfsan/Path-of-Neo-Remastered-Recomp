@@ -45,7 +45,8 @@ constexpr uint32_t kMaxSide = 4096;
 struct Mf {
     HRESULT(WINAPI* startup)(ULONG, DWORD) = nullptr;
     HRESULT(WINAPI* type)(IMFMediaType**) = nullptr;
-    HRESULT(WINAPI* reader)(LPCWSTR, IMFAttributes*, IMFSourceReader**) = nullptr;
+    HRESULT(WINAPI* reader)(IMFByteStream*, IMFAttributes*, IMFSourceReader**) = nullptr;
+    HRESULT(WINAPI* stream)(IStream*, IMFByteStream**) = nullptr;
     bool ok = false;
 };
 const Mf& MfApi() {
@@ -56,14 +57,68 @@ const Mf& MfApi() {
         if (plat && rw) {
             m.startup = reinterpret_cast<decltype(m.startup)>(GetProcAddress(plat, "MFStartup"));
             m.type = reinterpret_cast<decltype(m.type)>(GetProcAddress(plat, "MFCreateMediaType"));
-            m.reader = reinterpret_cast<decltype(m.reader)>(GetProcAddress(rw, "MFCreateSourceReaderFromURL"));
+            m.reader = reinterpret_cast<decltype(m.reader)>(GetProcAddress(rw, "MFCreateSourceReaderFromByteStream"));
+            m.stream = reinterpret_cast<decltype(m.stream)>(GetProcAddress(plat, "MFCreateMFByteStreamOnStream"));
         }
-        m.ok = m.startup && m.type && m.reader && SUCCEEDED(m.startup(MF_VERSION, MFSTARTUP_LITE));
+        m.ok = m.startup && m.type && m.reader && m.stream && SUCCEEDED(m.startup(MF_VERSION, MFSTARTUP_LITE));
         if (!m.ok) LOGW("hd films: Windows Media Foundation is not there, the disc's pictures are shown");
         return m;
     }();
     return mf;
 }
+
+// UWP PORT: a file as a stream, opened by us: Media Foundation may not open files on a USB drive for an app
+struct FileStream final : IStream {
+    HANDLE h;
+    LARGE_INTEGER size{}, at{};
+    std::atomic<ULONG> refs{1};
+    std::mutex m;
+    explicit FileStream(HANDLE file) : h(file) { GetFileSizeEx(h, &size); }
+    ~FileStream() { CloseHandle(h); }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (id == __uuidof(IUnknown) || id == __uuidof(ISequentialStream) || id == __uuidof(IStream)) return *out = static_cast<IStream*>(this), AddRef(), S_OK;
+        return *out = nullptr, E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG n = --refs;
+        if (!n) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE Read(void* p, ULONG n, ULONG* did) override {
+        std::lock_guard l(m);
+        OVERLAPPED o{};
+        o.Offset = at.LowPart, o.OffsetHigh = DWORD(at.HighPart);
+        DWORD got = 0;
+        const bool ok = at.QuadPart >= size.QuadPart || ReadFile(h, p, n, &got, &o) || GetLastError() == ERROR_HANDLE_EOF;
+        at.QuadPart += got;
+        if (did) *did = got;
+        return !ok ? STG_E_READFAULT : got < n ? S_FALSE : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER by, DWORD from, ULARGE_INTEGER* now) override {
+        std::lock_guard l(m);
+        const LONGLONG to = by.QuadPart + (from == STREAM_SEEK_CUR ? at.QuadPart : from == STREAM_SEEK_END ? size.QuadPart : 0);
+        if (to < 0) return STG_E_INVALIDFUNCTION;
+        at.QuadPart = to;
+        if (now) now->QuadPart = ULONGLONG(to);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Stat(STATSTG* s, DWORD) override {
+        *s = {};
+        s->type = STGTY_STREAM;
+        s->cbSize.QuadPart = ULONGLONG(size.QuadPart);
+        s->grfMode = STGM_READ;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Write(const void*, ULONG, ULONG*) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Revert() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Clone(IStream**) override { return E_NOTIMPL; }
+};
 
 struct Film {
     std::string name;
@@ -98,7 +153,7 @@ std::string Lower(std::string s) {
 std::filesystem::path FindFile(const std::string& stem) {
     namespace fs = std::filesystem;
     const char* env = std::getenv("PON_HD_MOVIES_DIR");
-    const fs::path dir = env && *env ? fs::path(env) : app::ExeDir() / "hd_movies";
+    const fs::path dir = env && *env ? fs::path(env) : app::HdRoot(1) / "hd_movies";
     std::error_code ec;
     const fs::path straight = dir / (stem + ".mp4");
     if (fs::is_regular_file(straight, ec)) return straight;
@@ -147,7 +202,13 @@ struct Decoder {
     }
     bool Open(const std::filesystem::path& file) {
         const Mf& mf = MfApi();
-        if (!mf.ok || FAILED(mf.reader(file.c_str(), nullptr, &reader))) return false;
+        if (!mf.ok) return false;
+        const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        ComPtr<IStream> stream;
+        stream.Attach(new FileStream(h));
+        ComPtr<IMFByteStream> bytes;
+        if (FAILED(mf.stream(stream.Get(), &bytes)) || FAILED(mf.reader(bytes.Get(), nullptr, &reader))) return false;
         reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
         reader->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), TRUE);
         ComPtr<IMFMediaType> want;

@@ -900,6 +900,7 @@ void StartCapture(CaptureLog& cap) {
     snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
     std::error_code ec;
     cap.dir = std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
+    if (ec || cap.dir.empty()) cap.dir = app::ExeDir() / diag::CaptureDir() / stamp;  // UWP PORT: an app may not walk the folders above its own
     std::filesystem::create_directories(cap.dir, ec);
     cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
     cap.i = cap.rt = 0;

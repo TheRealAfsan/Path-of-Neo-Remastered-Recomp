@@ -195,6 +195,7 @@ inline std::atomic<uint32_t> g_split_layout{0};
 // 0 = player 1's half (also everything not drawn by the overlay loop), 1 = player 2's half, 2 = the whole picture (subtitles, prompts)
 inline bool g_hud_own = false;  // LOCAL (PON) agent/split60: the 2D draw belongs to ONE player's HUD: its full screen layers (the red of a hit) stay in his half
 inline int g_hud_half = 0;
+inline float g_mark_x = -100.0f;  // UWP PORT: the 2D draw is the aim marker: its middle, 0..1 of the width (below -50: not the marker)
 inline bool g_hud_prompt = false;  // LOCAL (PON) agent/coopsweep: the counter / combo prompt: normal size inside its player's half
 inline bool g_hud_anchor = false;  // side by side: pieces near the top or bottom go to the top or bottom of the half (not the reticle)
 // LOCAL (PON): the depth of field the draws use: the setting, or the game's own (2) when the remaster is off. Render thread.

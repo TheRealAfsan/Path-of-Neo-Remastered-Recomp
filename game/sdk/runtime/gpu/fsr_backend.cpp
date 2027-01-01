@@ -93,8 +93,24 @@ struct Api {
     PfnFfxQuery query = nullptr;
     PfnFfxDispatch dispatch = nullptr;
     bool Load() {
+#ifdef PON_UWP
+        // UWP PORT: AMD's upscaler DLL has the same entry points as its loader DLL, which would look for it with LoadLibraryA. Taken
+        // straight from the app package.
+        // The newest one first (FSR 4.1.2 / 3.1.6), then the one known to work on the console (3.1.5).
+        std::filesystem::path path;
+        for (const wchar_t* name : {L"amd_fidelityfx_upscaler_dx12.dll", L"amd_fidelityfx_upscaler_315.dll"}) {
+            path = name;
+            mod = LoadPackagedLibrary(name, 0);
+            if (mod) {
+                LOGR("fsr: %ls taken from the app package", name);
+                break;
+            }
+            LOGR("fsr: %ls does not load here, error %lu", name, GetLastError());
+        }
+#else
         const auto path = app::ExeDir() / L"amd_fidelityfx_loader_dx12.dll";
         mod = LoadLibraryW(path.c_str());
+#endif
         if (!mod) {
             LOGR("fsr: %s not found beside the exe: FSR off", path.string().c_str());
             return false;
@@ -505,6 +521,42 @@ private:
         cd.maxRenderSize = {ow, oh};
         cd.maxUpscaleSize = {ow, oh};
         cd.fpMessage = Message;
+        // UWP PORT: which versions this GPU may use, and PON_FSR_VERSION=<start of a name> to ask for one of them
+        static ffxOverrideVersion pick{};
+        static const bool picked = [&] {
+            D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL(0x68)};
+            while (FAILED(dev_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) && int(sm.HighestShaderModel) > 0x60)
+                sm.HighestShaderModel = D3D_SHADER_MODEL(int(sm.HighestShaderModel) - 1);
+            D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1{};
+            dev_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1);
+            LOGR("fsr: shader model %X, wave ops %d (%u..%u lanes)", unsigned(sm.HighestShaderModel), int(o1.WaveOps), o1.WaveLaneCountMin, o1.WaveLaneCountMax);
+            uint64_t ids[16] = {}, n = 0;
+            const char* names[16] = {};
+            ffxQueryDescGetVersions q{};
+            q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+            q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+            q.device = dev_;
+            q.outputCount = &n;
+            api_.query(nullptr, &q.header);
+            n = std::min<uint64_t>(n, 16);
+            q.versionIds = ids, q.versionNames = names;
+            if (n) api_.query(nullptr, &q.header);
+            const char* want = std::getenv("PON_FSR_VERSION");
+            bool found = false;
+            for (uint64_t i = 0; i < n; i++) {
+                LOGR("fsr: this GPU may use version %s", names[i] ? names[i] : "?");
+                if (want && *want && names[i] && !found && !std::strncmp(names[i], want, std::strlen(want))) {
+                    pick.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+                    pick.versionId = ids[i];
+                    found = true;
+                }
+            }
+            return found;
+        }();
+        if (picked) {
+            pick.header.pNext = nullptr;
+            be.header.pNext = &pick.header;
+        }
         const ffxReturnCode_t rc = api_.create(&up_ctx_, &cd.header, nullptr);
         if (rc != FFX_API_RETURN_OK) {
             LOG_FIRST(4, "fsr: upscaling context could not be made for %ux%u (code %u)", ow, oh, rc);

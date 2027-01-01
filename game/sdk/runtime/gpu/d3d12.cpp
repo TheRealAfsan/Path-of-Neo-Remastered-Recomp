@@ -66,6 +66,12 @@
 #include "gpu/vertex.h"
 #include "kernel/kernel.h"
 
+#ifdef PON_UWP
+#include "uwp.h"  // UWP PORT
+#endif
+// UWP PORT: older Windows SDKs (10.0.19041) lack this name. After every include, so newer SDKs' own enum is left alone
+#define D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE D3D12_RESOURCE_STATES(0xC0)
+
 using Microsoft::WRL::ComPtr;
 
 float etm_present_aspect();  // LOCAL (ETM): src/game/ultrawide.cpp
@@ -1216,13 +1222,19 @@ bool D3D12Backend::CreateSwapChain(HWND hwnd) {
     IDXGIFactory2* make = sl_on_ && owner != 2 ? static_cast<IDXGIFactory2*>(sl_factory_.Get()) : static_cast<IDXGIFactory2*>(factory_.Get());
     // LOCAL (PON) agent/int: Streamline's factory takes its proxy queue, DXGI's own factory the native one
     ID3D12CommandQueue* q = make == static_cast<IDXGIFactory2*>(factory_.Get()) ? native_queue_.Get() : queue_.Get();
+#ifdef PON_UWP  // UWP PORT
+    if (FAILED(uwp::CreateSwapChain(make, q, &sd, &sc1))) {
+#else
     if (FAILED(make->CreateSwapChainForHwnd(q, hwnd, &sd, nullptr, nullptr, &sc1))) {
+#endif
         LOGE("d3d12: no swap chain");
         return false;
     }
     if (owner == 2) LOGR("d3d12: swap chain %ux%u (plain, for FSR frame generation)", bb_w_, bb_h_);  // LOCAL (PON) agent/int
     else if (sl_on_) LOGR("d3d12: swap chain %ux%u through Streamline, DLSS-G %s", bb_w_, bb_h_, sl_fg_swap_ ? "attached" : "not loaded");
+#ifndef PON_UWP
     factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+#endif
     sc1.As(&swap_);
     // LOCAL (PON) agent/int: FSR's proxy must hold the only reference to the real swap chain (sc1 would make the wrap fail
     // with code 3 and FFX would let the swap chain go: crash, run 20261223_045948_int_fgcycle)
@@ -1231,7 +1243,11 @@ bool D3D12Backend::CreateSwapChain(HWND hwnd) {
         fsr_wrap_failed_ = true;
         if (!swap_) {  // FFX let it go: a plain one again, frame generation off (logged by fsr_backend)
             IDXGIFactory2* plain = sl_on_ ? static_cast<IDXGIFactory2*>(sl_factory_.Get()) : static_cast<IDXGIFactory2*>(factory_.Get());
+#ifdef PON_UWP  // UWP PORT
+            if (FAILED(uwp::CreateSwapChain(plain, native_queue_.Get(), &sd, &sc1)) || FAILED(sc1.As(&swap_))) {
+#else
             if (FAILED(plain->CreateSwapChainForHwnd(sl_on_ ? queue_.Get() : native_queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1)) || FAILED(sc1.As(&swap_))) {
+#endif
                 LOGE("d3d12: no swap chain after FSR frame generation failed");
                 return false;
             }
@@ -5025,7 +5041,7 @@ void D3D12Backend::RenderUi(ID3D12GraphicsCommandList* cl) {
     if (g_prep_running && g_prep_total) {
         char line[128];
         const uint32_t done = std::min(g_prep_done.load(), g_prep_total.load());
-        snprintf(line, sizeof(line), "Preparing shaders for your PC: %u%%  (%u / %u)", done * 100 / g_prep_total, done,
+        snprintf(line, sizeof(line), app::ConsoleLook() ? "Getting the graphics ready: %u%%  (%u / %u)" : "Preparing shaders for your PC: %u%%  (%u / %u)", done * 100 / g_prep_total, done,
                  g_prep_total.load());
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         const ImVec2 ds = ImGui::GetIO().DisplaySize;
