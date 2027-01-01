@@ -239,6 +239,23 @@ float4 finish(O i) : SV_Target {
     } else if (p1.x == 2) {
         c = lerp(c, c * c * (3 - 2 * c), 0.22);
         c = lerp(luma(c).xxx, c, 1.06);
+    } else if (p1.x >= 3) {
+        // UWP PORT: the Lighting setting: 3 PS2 mood, 4 In between, 5 Soft. Our own curves, set by eye and by measuring the PS2 picture of the last street fight: its
+        // dark and middle parts are brighter, black stays black; skin is calmer. 3: a green mist where the scene is green
+        // already (a black and white level stays so). 4 and 5: no extra green, less colour.
+        float l = luma(c);
+        c *= l > 1e-5 ? min(pow(l, 0.86) / l, 1.8) : 1.0;
+        float red = smoothstep(0.02, 0.12, c.r - max(c.g, c.b));
+        if (p1.x == 3) {
+            float lean = c.g - 0.5 * (c.r + c.b);
+            float w = smoothstep(0.0, 0.03, lean) * (1 - smoothstep(0.35, 0.75, luma(c)));
+            c = lerp(c, c * float3(0.92, 1.05, 0.97), w);
+            c = lerp(luma(c).xxx, c, 0.95 * (1 - 0.25 * red));
+        } else if (p1.x == 4) {
+            c = lerp(luma(c).xxx, c, 0.85 * (1 - 0.20 * red));
+        } else {
+            c = lerp(luma(c).xxx, c, 0.70 * (1 - 0.10 * red));
+        }
     }
     return float4(saturate(c), m.a);
 }

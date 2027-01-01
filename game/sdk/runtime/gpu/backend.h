@@ -176,6 +176,11 @@ enum FxBit : uint32_t {
 // LOCAL (PON): the Weather setting (settings.toml weather): 0 Original, 1 Remastered (denser rain and snow, a wet look in
 // the rain levels, a bloom kick with the lightning). Masked by the master switch and kFxWeather.
 inline uint32_t g_weather = 1;  // LOCAL (PON): on by default (the user, 2026-12-26)
+#ifdef PON_UWP
+inline uint32_t g_lighting = 1;  // UWP PORT: 0 Original, 1 PS2 mood, 2 In between, 3 Soft (settings key lighting, pass_hlsl.h)
+#else
+inline uint32_t g_lighting = 0;
+#endif
 inline std::atomic<uint32_t> g_fx_allow{kFxAll};
 // LOCAL (PON): soft particles (settings.toml soft_particles): smoke, steam, fog, rain, splash and glow cards fade out where they
 // meet geometry. Masked by the remaster switch (kFxSoft in g_fx_frame). research\fx_change_plan.md M1/M2
