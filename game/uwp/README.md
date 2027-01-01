@@ -41,7 +41,7 @@ Hold **View and Menu** for the settings. Logs are in the app's `LocalState\logs`
 - The disc image is read from the USB drive.
 - Settings menu: HD textures and HD movies on or off, their download from the author's HD pack release, and moving them to
   the USB drive; Menu shape fix (menus and words in their right shape, health bars out to the sides); Unlock everything;
-  Unlimited health.
+  Unlimited health; Lighting (Original, PS2 mood, In between, Soft; starts on PS2 mood).
 - The Menu button is shown for Skip, and falling code covers a skipped scene.
 - Stronger, longer rumble for pads with spinning motors, and in-game cutscenes in their right shape without bars.
 
