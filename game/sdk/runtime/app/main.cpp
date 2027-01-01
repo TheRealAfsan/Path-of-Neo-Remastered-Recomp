@@ -27,6 +27,9 @@
 #include <imgui.h>
 #include <backends/imgui_impl_win32.h>
 
+#ifdef PON_UWP
+#include "uwp.h"  // UWP PORT
+#endif
 #include "app/app.h"
 #include "app/coop_settings.h"  // LOCAL (PON)
 #include "app/game_setup.h"
@@ -40,6 +43,26 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 std::wstring PonDevHddName(const std::wstring& hdd);  // LOCAL (PON): levelselect_ui.cpp
+
+namespace app::launcher {  // UWP PORT: src/launcher/art.cpp
+struct Blob {
+    const char* name;
+    const unsigned char* data;
+    size_t size;
+};
+extern const Blob kArt[];
+extern const size_t kArtCount;
+}  // namespace app::launcher
+namespace app {
+bool ConsoleLook() {
+#ifdef PON_UWP
+    return true;
+#else
+    static const bool on = [] { const char* v = std::getenv("PON_CONSOLE_LOOK"); return v && *v == '1'; }();
+    return on;
+#endif
+}
+}  // namespace app
 
 namespace app {
 bool Background() {
@@ -289,6 +312,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 std::filesystem::path ExeDir() {
+#ifdef PON_UWP  // UWP PORT: the package cannot be written to
+    return uwp::LocalState();
+#endif
     wchar_t p[MAX_PATH];
     GetModuleFileNameW(nullptr, p, MAX_PATH);
     return std::filesystem::path(p).parent_path();
@@ -885,6 +911,11 @@ bool PreviewBlur() { return g_pv.blur.load(); }
 bool MakingPreviews() { return PvOn(); }
 
 const char* ArtTick(uint32_t w, uint32_t h) {  // w: the width shown
+#ifdef PON_UWP
+    // UWP PORT: no launcher here to show it, and taking it left the HUD out for 4 frames and stopped the game for a moment, seen as a
+    // flicker about a minute into a level
+    return nullptr;
+#endif
     if (!ArtOn() || !w || !h) return nullptr;
     if (PvOn() && w && h) {
         std::lock_guard<std::mutex> lk(g_art_mu);
@@ -1007,7 +1038,12 @@ RECT StartRect() {
 
 }  // namespace
 
+#ifdef PON_UWP  // UWP PORT: uwp/uwp_app.cpp has the app's entry and calls this on its own thread
+int PonGameMain() {
+    HINSTANCE inst = nullptr;
+#else
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+#endif
     // LOCAL (ETM): F1 in game starts this program again with --after-pid <the old one>: it waits for it to be gone, so
     // the two never hold the saves and the settings together, then shows the launcher
     const bool in_game_launcher = std::wcsstr(GetCommandLineW(), L"--in-game-launcher") != nullptr;
@@ -1087,6 +1123,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    if (app::ConsoleLook())  // UWP PORT: a smooth font for the on-screen words instead of ImGui's small pixel font
+        for (size_t i = 0; i < app::launcher::kArtCount; i++)
+            if (!std::strcmp(app::launcher::kArt[i].name, "Barlow-SemiBold.ttf")) {
+                ImFontConfig fc;
+                fc.FontDataOwnedByAtlas = false;
+                io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(app::launcher::kArt[i].data), int(app::launcher::kArt[i].size), 36.0f, &fc);
+            }
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     ImGui_ImplWin32_Init(app::g_hwnd);
 

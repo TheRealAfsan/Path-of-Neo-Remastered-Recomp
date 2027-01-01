@@ -140,6 +140,9 @@ Mode Output();
 float RenderScale(uint32_t guest_height);
 // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
 bool Widescreen();
+bool ConsoleLook();           // UWP PORT: no keyboard or PC words on screen (always on the Xbox; PON_CONSOLE_LOOK=1 tests it on a PC)
+std::filesystem::path HdRoot(int pack);  // UWP PORT: the folder a HD pack is under, 0 textures 1 films (src/common/hd_place.cpp)
+uint32_t HdRootVersion();                // UWP PORT: another number when one of them moved
 bool OpenLauncherOverGame();  // LOCAL (ETM): F1 in game; false if it could not be started
 bool LauncherOverGame();      // LOCAL (ETM): it is open (the game ignores the pad meanwhile)
 extern bool g_quit_game;       // LOCAL (PON): the launcher over the game chose Quit game
