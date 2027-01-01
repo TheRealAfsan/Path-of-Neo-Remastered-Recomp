@@ -23,6 +23,8 @@ include(${SDK}/cmake/XbeRecomp.cmake)
 
 # LOCAL (PON): the programs name their pdb by file name only, so no local build path is shipped
 add_link_options("LINKER:/pdbaltpath:%_PDB%")
+# UWP PORT: DXC's own newer dxcapi.h, ahead of the 19041 SDK's
+include_directories(BEFORE ${dxc_SOURCE_DIR}/inc)
 
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
@@ -69,3 +71,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../release/launcher_pics")
   add_custom_command(TARGET PathOfNeoRemastered POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
     "${CMAKE_CURRENT_SOURCE_DIR}/../release/launcher_pics" "$<TARGET_FILE_DIR:PathOfNeoRemastered>/launcher_pics")
 endif()
+
+# UWP PORT: hd_pack.cpp uses C++/WinRT, with the stand-in coroutine header clang needs (as uwp/*.cpp does); PC and Xbox
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/common/hd_pack.cpp TARGET_DIRECTORY PathOfNeoRemastered PROPERTIES
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/uwp/compat" COMPILE_OPTIONS "-fdelayed-template-parsing;-w")
