@@ -1,0 +1,11 @@
+// UWP PORT: the 19041 C++/WinRT headers name std::experimental coroutines, which clang no longer has. No coroutine is used here:
+// the names alone are enough.
+#pragma once
+#include <coroutine>
+namespace std::experimental {
+using std::coroutine_handle;
+using std::suspend_always;
+using std::suspend_never;
+template <class R, class... A>
+struct coroutine_traits {};
+}  // namespace std::experimental
