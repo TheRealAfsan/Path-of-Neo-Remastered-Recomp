@@ -1923,6 +1923,65 @@ X86_FUNC(sub_001458C0) {
 }
 // The overlays only QUEUE their pictures (0x16F5D1: entry n at 0x353B50 + n*0x4C, count [0x353B2C]); 0x16F8C2 sorts and draws them later. So each
 // entry keeps the half it was queued for, and the queue is drawn once per half (hu2 at 20:38: both HUDs were drawn on top of each other).
+// UWP PORT: menu shape fix: at 3/4 of the width the HUD stood bunched in the middle. Its files (weapon box, health, Focus, a companion's
+// bar, the radio portrait) keep their size and go out toward the side they are on. A file moves as one: its first piece decides the side.
+// The reticle, prompts, subtitles, menus and full screen layers stay. Entry n: +0 x0, +8 x1, 0..1 of the 2D width.
+extern bool pon_menu_shape_fix;  // local_stubs.cpp
+float etm_present_aspect();      // sdk/runtime
+static void HudOut(uint32_t n) {
+    constexpr float kOut = 0.08f / 0.75f;  // 8 % of the screen, in the 2D width
+    static uint32_t last_file = 0, last_n = 0;
+    static float move = 0.0f;
+    const uint32_t f = g_hud_file_now;
+    if (!pon_menu_shape_fix || g_hud_loop != kHudDraw0 || n >= 0x3FF || !Ok(f) || gpu::g_split_view.load(std::memory_order_relaxed) >= 0 || etm_present_aspect() > 1.79f) return;
+    const uint32_t id = kernel::R32(f + 0x208), e = 0x353B50 + n * 0x4C;
+    const bool hud = id == 2 || id == 3 || id == 7 || (id >= 0x86 && id <= 0x88) || id == 0x54 || kernel::R32(f) == 0x2A8070;
+    if (!hud) { last_file = 0; return; }
+    float x0 = RF(e), x1 = RF(e + 8);
+    if (f != last_file || n <= last_n) {
+        const float mid = (x0 + x1) * 0.5f;
+        move = mid < 0.45f ? -kOut : mid > 0.55f ? kOut : 0.0f;
+    }
+    last_file = f, last_n = n;
+    if (std::fabs(x1 - x0) > 0.6f) return;
+    x0 += move, x1 += move;
+    uint32_t v;
+    std::memcpy(&v, &x0, 4), kernel::W32(e, v);
+    std::memcpy(&v, &x1, 4), kernel::W32(e + 8, v);
+}
+// UWP PORT: menu shape fix: the start-up's copyright text (overlay 0x28 before the front end) stands left of the middle, its lines flush
+// left. Each entry is one letter, a line's letters share their y0: every line is centred, and the block up and down.
+bool PonStartUp();  // boot.cpp
+static bool g_legal[1024];
+static void LegalCentre(uint32_t n) {
+    struct Line { float y, x0, x1; };
+    static std::vector<Line> lines;
+    lines.clear();
+    float top = 9.0f, bottom = -9.0f;
+    auto line = [&](float y) -> Line* {
+        for (Line& l : lines) if (std::fabs(l.y - y) < 0.002f) return &l;
+        return nullptr;
+    };
+    auto put = [](uint32_t at, float v) { uint32_t w; std::memcpy(&w, &v, 4), kernel::W32(at, w); };
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t e = 0x353B50 + i * 0x4C;
+            const float x0 = RF(e), y0 = RF(e + 4), x1 = RF(e + 8), y1 = RF(e + 12);
+            if (!g_legal[i] || x1 - x0 > 0.2f || y1 - y0 > 0.2f) continue;  // not a letter
+            Line* l = line(y0);
+            if (!pass) {
+                if (l) l->x0 = std::min(l->x0, x0), l->x1 = std::max(l->x1, x1);
+                else lines.push_back({y0, x0, x1});
+                top = std::min(top, y0), bottom = std::max(bottom, y1);
+            } else if (l) {
+                const float dx = 0.5f - (l->x0 + l->x1) * 0.5f, dy = 0.5f - (top + bottom) * 0.5f;
+                put(e, x0 + dx), put(e + 4, y0 + dy), put(e + 8, x1 + dx), put(e + 12, y1 + dy);
+                g_legal[i] = false;  // a queue that is kept for the next picture is not moved again
+            }
+        }
+        if (lines.size() < 3) return;
+    }
+}
 X86_EXTERN_FUNC(__imp__sub_0016F5D1);
 X86_FUNC(sub_0016F5D1) {
     const uint32_t n = kernel::R32(0x353B2C);
@@ -1935,7 +1994,9 @@ X86_FUNC(sub_0016F5D1) {
         at = tick;
     }
     if (n < 1024) g_hud_tag[n] = uint8_t(gpu::g_hud_half | (g_hud_reticle_now ? 4 : 0) | (g_hud_own_now ? 8 : 0) | (g_hud_own_now && Ok(g_hud_file_now) && kernel::R32(g_hud_file_now + 0x208) == 0x90 ? 16 : 0));
+    if (n < 1024) g_legal[n] = pon_menu_shape_fix && PonStartUp() && g_hud_loop == kHudDraw0 && Ok(g_hud_file_now) && kernel::R32(g_hud_file_now + 0x208) == 0x28;
     __imp__sub_0016F5D1(ctx, base);
+    HudOut(n);
 }
 // LOCAL (PON) agent/coopsweep: the level scripts' "overlay id, index, to frame" (cdecl). The counter / combo prompt (0x90) comes this way: the
 // engine raises an event for the character ([queue 0x30F7B4 + 0xC] = the event being run, +0 the character), player 2 too, but the scripts
@@ -1959,9 +2020,39 @@ X86_FUNC(sub_00144DA7) {
     __imp__sub_00144DA7(ctx, base);
 }
 X86_EXTERN_FUNC(__imp__sub_0016F8C2);
+extern bool pon_menu_shape_fix;  // UWP PORT: local_stubs.cpp
 X86_FUNC(sub_0016F8C2) {
     constexpr uint32_t kCount = 0x353B2C, kTable = 0x352B08, kEntries = 0x353B50, kSize = 0x4C;
     const uint32_t n = kernel::R32(kCount);
+    if (n && n <= 1023 && pon_menu_shape_fix && PonStartUp()) LegalCentre(n);  // UWP PORT
+    // UWP PORT: menu shape fix: the aim marker's pieces (an entry starts with its box: x0 y0 x1 y1) are drawn in a pass of their own,
+    // last, with the marker's middle told to d3d8.cpp PonSqueeze2D
+    if (pon_menu_shape_fix && n && n <= 1023 && gpu::g_split_view.load(std::memory_order_relaxed) < 0) {
+        uint32_t marks = 0;
+        float sum = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (g_hud_tag[i] & 4) marks++, sum += (RF(kEntries + i * kSize) + RF(kEntries + i * kSize + 8)) * 0.5f;
+        if (marks) {
+            const X86Context start = ctx;
+            const uint32_t back = kernel::R32(ctx.esp);
+            bool held = false;
+            for (const bool mark : {false, true}) {
+                uint32_t k = 0;
+                for (uint32_t i = 0; i < n; i++) if (((g_hud_tag[i] & 4) != 0) == mark) kernel::W32(kTable + 4 * k++, kEntries + i * kSize);
+                if (!k || held) continue;
+                ctx = start;
+                kernel::W32(ctx.esp, back);
+                kernel::W32(kCount, k);
+                gpu::g_mark_x = mark ? sum / float(marks) : -100.0f;
+                __imp__sub_0016F8C2(ctx, base);
+                held = kernel::R32(kCount) != 0;  // a texture is not there yet: the whole queue is kept, as the game does
+            }
+            gpu::g_mark_x = -100.0f;
+            if (held) for (uint32_t i = 0; i < n; i++) kernel::W32(kTable + 4 * i, kEntries + i * kSize);
+            kernel::W32(kCount, held ? n : 0);
+            return;
+        }
+    }
     if (!n || n > 1023 || !coop::P2Hud() || !coop::Active() || gpu::g_split_view.load(std::memory_order_relaxed) < 0) { __imp__sub_0016F8C2(ctx, base); return; }
     const X86Context keep = ctx;
     const uint32_t ret = kernel::R32(ctx.esp);

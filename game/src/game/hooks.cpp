@@ -69,13 +69,17 @@ void UpdateCutsceneHold() {
 // on Neo with the caller, so a fight's damage can be traced to the code that dealt it.
 namespace p2cam { void BeforeDamage(X86Context& ctx); }  // LOCAL (PON): p2cam.cpp: co-op, a killing hit -> respawn beside the partner
 void PonHapticsDamage(uint32_t self, float amount, float before, float after, uint32_t ret, uint32_t up);  // LOCAL (PON) agent/haptics: haptics.cpp
+float PonUnlimitedDamage(X86Context& ctx);  // UWP PORT: unlimited.cpp
+void PonUnlimitedTick(X86Context& ctx);
 X86_EXTERN_FUNC(__imp__sub_000B3F36);
 X86_FUNC(sub_000B3F36) {
     p2cam::BeforeDamage(ctx);
+    const float keep_full = PonUnlimitedDamage(ctx);  // UWP PORT
     static const bool on = std::getenv("PON_HEALTHLOG") != nullptr;
     const uint32_t self = ctx.ecx, ret = kernel::R32(ctx.esp), ebp = ctx.ebp;
     const float amount = RF(ctx.esp + 4), before = self ? RF(self + 0x3C0) : 0.f;
     __imp__sub_000B3F36(ctx, base);
+    if (keep_full > 0.0f) WF(self + 0x3C4, keep_full);  // UWP PORT: a big loss also shortens the full bar for good (0xB40AC)
     PonHapticsDamage(self, amount, before, self ? RF(self + 0x3C0) : 0.f, ret, ebp ? kernel::R32(ebp + 4) : 0);  // LOCAL (PON) agent/haptics
     const uint32_t gs = kernel::R32(0x2EEC54);
     if (on && self && gs && self == kernel::R32(gs + 0x144))
@@ -246,6 +250,7 @@ X86_FUNC(sub_00161208) {
     UpdateCutsceneHold();
     PonFr60FrameEnd();  // LOCAL (PON): fr60 probe (PON_FR60LOG=1)
     PonLevelSelectTick(ctx);  // LOCAL (PON): developer warp / god mode (levelselect.cpp)
+    PonUnlimitedTick(ctx);  // UWP PORT
     PonMusicTick();  // LOCAL (PON) agent/music: the player's own fight music
     PonRimPlayTick(ctx);  // LOCAL (PON) agent/flicker: test only: starts a chosen scripted sequence (rimplay.cpp)
     PonHapticsFrame();  // LOCAL (PON) agent/haptics: haptics.cpp (weapon in hand, Focus)
